@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MLOps Playground</title>
+<meta name="claude:search" content="A practice site where students type Git, DVC and MLflow commands into a simulated terminal and watch code, datasets, models and experiment runs update, with tasks and solutions.">
+<style>
+:root{--bg:#f0f3f1;--card:#fff;--ink:#14261f;--mute:#546a61;--line:#c5d3cc;--git:#c4491f;--dvc:#6a43b5;--ml:#0b74a8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1c17;--card:#172a22;--ink:#e6f2ec;--mute:#9cb5aa;--line:#2f493e;--git:#ff8a63;--dvc:#b597ff;--ml:#5cc4f0}}
+:root[data-theme=dark]{--bg:#0f1c17;--card:#172a22;--ink:#e6f2ec;--mute:#9cb5aa;--line:#2f493e;--git:#ff8a63;--dvc:#b597ff;--ml:#5cc4f0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+button,select,input{font:inherit;color:inherit;background:var(--card)}
+main{display:grid;grid-template-columns:1.1fr 1fr;gap:12px;padding:12px;height:100vh;height:100dvh}
+section{min-height:0;display:flex;flex-direction:column;gap:10px}
+#left{overflow:auto}
+h1{font-size:1.4rem;margin:0}h2{font-size:1rem;margin:0 0 4px}
+.zone{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--line);border-radius:8px;padding:10px;overflow-x:auto}
+.git{border-top-color:var(--git)}.dvc{border-top-color:var(--dvc)}.ml{border-top-color:var(--ml)}
+.file{display:inline-block;width:110px;text-align:center;vertical-align:top;font-size:12px;overflow-wrap:anywhere;margin:4px}
+.file b{display:block;font-size:26px}.file small{color:var(--mute);display:block}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left}
+.best{color:var(--ml);font-weight:700}
+pre{white-space:pre-wrap;margin:6px 0 0}
+#term{flex:1;min-height:0;overflow:auto;background:#09130f;color:#dcefe5;border-radius:8px;padding:12px;font:13px/1.55 ui-monospace,Consolas,monospace}
+#out div{white-space:pre-wrap;overflow-wrap:anywhere}.c{color:#7fd4ff}.e{color:#ff9a92}
+#line{display:flex;gap:8px}#line input{flex:1;min-width:0;background:none;border:0;border-bottom:1px solid #2f493e;color:#fff}
+@media(max-width:760px){main{grid-template-columns:1fr;height:auto}#term{height:60vh;flex:none}}
+</style>
+</head>
+<body>
+<main>
+<section id="left">
+<h1>Git, DVC and MLflow practice</h1>
+<div class="zone"><label for="ch">Task</label> <select id="ch"></select><p id="task"></p><strong id="fb" role="status"></strong><br><label><input type="checkbox" role="switch" id="sol"> Show solution</label><pre id="ans" hidden></pre></div>
+<div class="zone"><h2>Project folder</h2><div id="files"></div></div>
+<div class="zone git"><h2>Git: code history</h2><div id="git"></div></div>
+<div class="zone dvc"><h2>DVC: data storage</h2><div id="dvc"></div></div>
+<div class="zone ml"><h2>MLflow: experiment runs</h2><div id="ml"></div></div>
+</section>
+<section>
+<div id="term"><div id="out"></div><div id="line"><label for="in">$</label><input id="in" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+<div><button id="reset">Start over</button> Type <code>help</code> for commands.</div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),done=new Set();
+let W,I,C,at,git,dvc,cache,store,remote,runs,ran,hist=[],hp=0;
+const CODE='import mlflow\nwith mlflow.start_run():\n    mlflow.log_param("lr", lr)\n    mlflow.log_param("epochs", epochs)\n    model = train("data.csv", lr, epochs)\n    mlflow.log_metric("accuracy", acc)\n    # saves model.pkl';
+const HELP='Git:    git init | status | add . | commit -m "msg" | log --oneline\n        git checkout ID|HEAD~1|main | rm --cached FILE\nDVC:    dvc init | add FILE | status | remote add -d NAME PATH\n        dvc push | pull | checkout\nMLflow: python train.py --lr 0.1 --epochs 5\n        mlflow ui | mlflow runs list --experiment-id 0\nShell:  ls | cat FILE | rm FILE | rm -rf .dvc/cache | python add_data.py | clear';
+const hash=s=>{let h=7;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h.toString(16).padStart(8,'0')};
+const print=(t,c)=>{const d=document.createElement('div');d.textContent=t;d.className=c||'';$('out').append(d);$('term').scrollTop=1e9};
+const fail=m=>{throw new Error(m)};
+const head=()=>C.length?C[at].snap:{};
+const ignored=f=>(W['.gitignore']||'').split('\n').includes(f);
+const dirty=()=>Object.keys({...head(),...I,...W}).filter(f=>!ignored(f)&&(W[f]!==head()[f]||I[f]!==head()[f]));
+const pointers=()=>Object.keys(W).filter(f=>f.endsWith('.dvc')).map(f=>[f.slice(0,-4),W[f].slice(5)]);
+function reset(){W={'train.py':CODE,'data.csv':'1000 rows'};I={};C=[];at=0;git=dvc=false;cache={};store={};remote='';runs=[];ran=[];done.clear();$('out').textContent='';print('Welcome! Type help, or choose a task.');draw()}
+function checkout(){for(const[f,h]of pointers()){if(!cache[h])fail('dvc: '+f+' is not in the cache. Run dvc pull.');W[f]=cache[h];print('restored '+f+' ('+cache[h]+')')}}
+function doGit([c,...a]){
+if(c==='--version')return print('git version (simulated)');
+if(c==='init'){git=true;return print('Initialized empty Git repository')}
+if(!git)fail('fatal: not a git repository. Run git init.');
+if(c==='status'){const d=dirty();return print(d.length?'Changed or untracked:\n  '+d.join('\n  '):'nothing to commit, working tree clean')}
+if(c==='add'){const l=a[0]==='.'?Object.keys({...I,...W}):a;for(const f of l){if(!(f in W)&&!(f in I))fail('fatal: no such file: '+f);if(ignored(f)&&!(f in I))continue;if(f in W)I[f]=W[f];else delete I[f]}return}
+if(c==='rm'&&a[0]==='--cached'){if(!(a[1]in I))fail('fatal: not tracked');delete I[a[1]];return print("rm '"+a[1]+"'")}
+if(c==='commit'){if(a[0]!=='-m'||!a[1])fail('use: git commit -m "message"');if(C.length&&at<C.length-1)fail('You are viewing an old commit. Run git checkout main first.');if(JSON.stringify(Object.entries(I).sort())===JSON.stringify(Object.entries(head()).sort()))fail('nothing to commit');C.push({id:hash(a[1]+C.length+Math.random()).slice(0,7),msg:a[1],snap:{...I}});at=C.length-1;return print('['+C[at].id+'] '+a[1])}
+if(!C.length)fail('fatal: no commits yet');
+if(c==='log')return C.slice(0,at+1).reverse().forEach(x=>print(x.id+' '+x.msg));
+if(c==='checkout'){const t=a[0]||'',m=t.match(/^HEAD~(\d+)$/),i=t==='main'?C.length-1:m?at-m[1]:C.findIndex(x=>x.id===t);if(i<0||!t)fail('error: unknown commit: '+t);if(dirty().some(f=>f in I||f in head()))fail('error: commit your changes first');for(const f in head())delete W[f];at=i;Object.assign(W,head());I={...head()};print('Now at '+C[at].id+' '+C[at].msg);if(pointers().some(([f,h])=>!W[f]||hash(W[f])!==h))print('The data does not match this commit yet. Run dvc checkout.');return}
+fail("git: '"+c+"' is not available here")}
+function doDvc([c,...a]){
+if(c==='init'){if(!git)fail('ERROR: run git init first');dvc=true;return print('Initialized DVC repository')}
+if(!dvc)fail('ERROR: not a DVC repository. Run dvc init.');
+if(c==='add'){const f=a[0];if(!(f in W))fail('ERROR: no such file');if(f in I)fail('ERROR: '+f+' is tracked by Git. Run git rm --cached '+f);const h=hash(W[f]);cache[h]=W[f];W[f+'.dvc']='md5: '+h;if(!ignored(f))W['.gitignore']=(W['.gitignore']?W['.gitignore']+'\n':'')+f;return print('Created '+f+'.dvc. Now: git add '+f+'.dvc .gitignore')}
+if(c==='status'){const l=pointers().filter(([f,h])=>!W[f]||hash(W[f])!==h);return print(l.length?l.map(([f])=>(W[f]?'modified: ':'deleted: ')+f).join('\n'):'Data is up to date.')}
+if(c==='remote'){if(a[0]!=='add'||!a[a.length-1]||a.length<3)fail('use: dvc remote add -d storage /tmp/dvcstore');remote=a[a.length-1];return print('Remote set to '+remote)}
+if(c==='push'){if(!remote)fail('ERROR: no remote. Use dvc remote add');Object.assign(store,cache);return print('Pushed '+Object.keys(cache).length+' version(s) (simulated)')}
+if(c==='pull'){if(!remote)fail('ERROR: no remote');const missing=pointers().some(([f])=>!W[f]);for(const[,h]of pointers())if(store[h])cache[h]=store[h];checkout();if(missing)ran.push('#pulled');return}
+if(c==='checkout')return checkout();
+fail('ERROR: unknown dvc command')}
+function train(a){if(!W['data.csv'])fail('FileNotFoundError: data.csv');const opt=(k,d)=>{const i=a.indexOf(k);return i<0?d:Number(a[i+1])};const lr=opt('--lr',0.1),ep=opt('--epochs',5);if(!(lr>0)||!(ep>0))fail('lr and epochs must be positive numbers');
+const acc=Math.max(.5,Math.min(.99,.7+Math.min(parseInt(W['data.csv']),3000)*.00006+Math.min(ep,20)*.006-Math.abs(lr-.1)*.3)).toFixed(3);
+runs.push({lr,ep,acc,data:hash(W['data.csv']),code:C.length?C[at].id:'none'});W['model.pkl']='model, accuracy '+acc;print('Run '+runs.length+' logged to MLflow. accuracy='+acc)}
+function run(line){print('$ '+line,'c');const[c,...a]=[...line.matchAll(/"([^"]*)"|(\S+)/g)].map(m=>m[1]??m[2]);
+try{if(c==='git')doGit(a);else if(c==='dvc')doDvc(a);
+else if(c==='python'&&a[0]==='train.py')train(a);
+else if(c==='python'&&a[0]==='add_data.py'){W['data.csv']=(parseInt(W['data.csv']||'1000')+500)+' rows';print('data.csv now has '+W['data.csv'])}
+else if(c==='mlflow'&&(a[0]==='ui'||a[0]==='runs')){runs.forEach((r,i)=>print('run '+(i+1)+'  lr='+r.lr+'  epochs='+r.ep+'  accuracy='+r.acc));if(a[0]==='ui'){print('The runs table on the left stands in for the MLflow UI.');$('ml').scrollIntoView({block:'nearest'})}}
+else if(line==='rm -rf .dvc/cache')cache={};
+else if(c==='rm'){if(!(a[0]in W))fail('rm: no such file');delete W[a[0]]}
+else if(c==='cat'){if(!(a[0]in W))fail('cat: no such file');print(W[a[0]])}
+else if(c==='ls')print(Object.keys(W).join('  '));
+else if(c==='help')print(HELP);
+else if(c==='clear')$('out').textContent='';
+else fail(c+': command not found. Type help.');
+ran.push(line)}catch(e){print(e.message,'e')}draw()}
+const A='git init\ndvc init\ndvc add data.csv\ngit add .\ngit commit -m "Data v1"',P='\ndvc remote add -d storage /tmp/dvcstore\ndvc push',V='\npython add_data.py\ndvc add data.csv\ngit add .\ngit commit -m "Data v2"';
+const data=x=>x.snap['data.csv.dvc'];
+const T=[
+['1. Track data with DVC','Start Git and DVC, track data.csv with DVC, then commit.',()=>C.some(x=>data(x)&&!x.snap['data.csv']),A],
+['2. Back up your data','Add a DVC remote and push.',()=>Object.keys(store).length,A+P],
+['3. First experiment','Train a model and log the run.',()=>runs.length,'python train.py'],
+['4. Compare experiments','Log three runs with different settings, then open the MLflow UI.',()=>new Set(runs.map(r=>r.lr+'/'+r.ep)).size>2&&ran.includes('mlflow ui'),'python train.py --epochs 5\npython train.py --epochs 10\npython train.py --lr 0.5\nmlflow ui'],
+['5. Version a new dataset','Add more data and commit the new version.',()=>new Set(C.map(data).filter(Boolean)).size>1,A+V],
+['6. Go back to old data','Restore the previous commit and its matching data.',()=>C.length&&at<C.length-1&&W['data.csv']&&'md5: '+hash(W['data.csv'])===data(C[at])&&data(C[at])!==data(C[C.length-1]),A+V+'\ngit checkout HEAD~1\ndvc checkout'],
+['7. Recover lost data','Delete the data and the cache, then get it back.',()=>ran.includes('#pulled'),A+P+'\nrm data.csv\nrm -rf .dvc/cache\ndvc pull'],
+['8. Beat 90% accuracy','Use more data and better settings.',()=>runs.some(r=>r.acc>.9),'python add_data.py\npython train.py --lr 0.1 --epochs 20']];
+function draw(){
+$('files').textContent='';for(const f in W){const d=document.createElement('div'),i=document.createElement('b'),s=document.createElement('small');d.className='file';i.textContent=f.endsWith('.dvc')?'🔗':f==='data.csv'?'📊':f==='model.pkl'?'🧠':'📄';s.textContent=ignored(f)?'ignored by Git':!git?'':head()[f]===W[f]?'committed':I[f]===W[f]?'staged':'not staged';if(f==='data.csv')s.textContent+=' · '+W[f];d.append(i,f,s);$('files').append(d)}
+$('git').textContent=C.length?[...C].map((x,i)=>x.id+' '+x.msg+(i===at?'  ← you are here':'')).reverse().join('\n'):git?'No commits yet':'Run git init';$('git').style.whiteSpace='pre-wrap';
+const names=o=>Object.values(o).join(', ')||'empty';$('dvc').textContent=dvc?'Cache: '+names(cache)+'\nRemote: '+(remote?names(store):'not set'):'Run dvc init';$('dvc').style.whiteSpace='pre-wrap';
+const best=Math.max(...runs.map(r=>r.acc));$('ml').textContent='';const t=document.createElement('table');[['Run','lr','Epochs','Accuracy','Data','Code'],...runs.map((r,i)=>[i+1,r.lr,r.ep,r.acc,r.data.slice(0,6),r.code])].forEach((row,n)=>{const tr=t.insertRow();if(n&&+runs[n-1].acc===best)tr.className='best';row.forEach(v=>tr.insertCell().textContent=v)});$('ml').append(t);
+check()}
+function check(){T.forEach((t,i)=>{if(t[2]())done.add(i)});const i=+$('ch').value;$('task').textContent=T[i][1];$('fb').textContent=done.has(i)?'✓ Completed':'Not completed yet';$('ans').hidden=!$('sol').checked;$('ans').textContent='Press Start over first, then:\n'+T[i][3]}
+T.forEach((t,i)=>$('ch').add(new Option(t[0],i)));
+$('ch').onchange=()=>{$('sol').checked=false;check()};$('sol').onchange=check;$('reset').onclick=reset;
+$('in').onkeydown=e=>{const i=$('in');if(e.key==='Enter'&&i.value.trim()){hist.push(i.value);hp=hist.length;run(i.value.trim());i.value=''}else if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();hp=Math.max(0,Math.min(hist.length,hp+(e.key==='ArrowUp'?-1:1)));i.value=hist[hp]||''}};
+reset();
+</script>
+</body>
+</html>
